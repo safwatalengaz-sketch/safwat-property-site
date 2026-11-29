@@ -192,8 +192,119 @@
     if (config.tiktokPixelId) dispatch('TikTok', () => initializeTikTok(config.tiktokPixelId));
   }
 
+  // First-party analytics uses the existing analytics consent and route hooks.
+  const collectorEndpoint = 'https://ihxhdvyzyonphrrufhdw.supabase.co/functions/v1/safwat-v2-ingest';
+  const collectorRoutes = new Set(['/', '/works', '/apartments', '/buildings', '/properties',
+    '/properties/king-fahd-building', '/properties/mb-246', '/villas/ranouna-200',
+    '/tours', '/about', '/contact', '/privacy']);
+  const collectorProperties = new Set(['/properties', '/properties/king-fahd-building',
+    '/properties/mb-246', '/villas/ranouna-200']);
+  const sourceUrl = new URL(landingUrl);
+  const sourceParams = sourceUrl.searchParams;
+  const collectorEnabled = sourceUrl.origin === 'https://safwatalengaz-sketch.github.io' && sourceUrl.pathname.startsWith('/safwat-property-site/');
+  const collectorQa = sourceParams.get('safwat_measurement_qa') === '1';
+  const campaignSource = (() => {
+    const source = sourceParams.get('utm_source')?.toLowerCase();
+    if (['google', 'snapchat', 'tiktok'].includes(source)) return source;
+    if (sourceParams.has('gclid') || sourceParams.has('gbraid') || sourceParams.has('wbraid')) return 'google';
+    if (sourceParams.has('ttclid')) return 'tiktok';
+    if (sourceParams.has('ScCid') || sourceParams.has('sccid')) return 'snapchat';
+    return source || document.referrer ? 'other' : 'direct';
+  })();
+  let collectorPage;
+  let journey;
+  const journeyKey = 'safwat-measurement-journey-v1';
+  const attributionSlug = (value) => /^[a-z][a-z0-9-]{0,39}$/.test(value || '') ? value : null;
+  function acquisition() {
+    const source = sourceParams.get('utm_source')?.toLowerCase();
+    const medium = sourceParams.get('utm_medium')?.toLowerCase();
+    const paid = ['cpc', 'ppc', 'paid_search', 'paid_social'].includes(medium);
+    let referrer = '';
+    try { referrer = new URL(document.referrer).hostname; } catch {}
+    if (['gclid', 'gbraid', 'wbraid'].some(key => sourceParams.has(key)) || source === 'google' && paid) return 'google_ads';
+    if (sourceParams.has('ttclid') || source === 'tiktok' && paid) return 'tiktok_ads';
+    if (sourceParams.has('ScCid') || sourceParams.has('sccid') || source === 'snapchat' && paid) return 'snapchat_ads';
+    if (source === 'google' && medium === 'organic' || /(^|\.)google\.(com|com\.sa|sa)$/.test(referrer)) return 'google_organic';
+    if (['facebook', 'fb', 'meta'].includes(source) || /(^|\.)facebook\.com$/.test(referrer)) return 'facebook_meta';
+    if (source === 'instagram' || /(^|\.)instagram\.com$/.test(referrer)) return 'instagram';
+    if (source === 'whatsapp' || /(^|\.)whatsapp\.com$/.test(referrer) || referrer === 'wa.me') return 'whatsapp_referral';
+    return source || referrer && referrer !== location.hostname ? 'other_referral' : 'direct_or_unknown';
+  }
+
+  function readJourney() {
+    if (!journey) {
+      try { journey = JSON.parse(sessionStorage.getItem(journeyKey + (collectorQa ? '-qa' : ''))); } catch {}
+    }
+    return journey && typeof journey.id === 'string' && Date.now() - journey.last < 1800000 ? journey : null;
+  }
+
+  function clearJourney() {
+    journey = null;
+    collectorPage = null;
+    try { sessionStorage.removeItem(journeyKey); sessionStorage.removeItem(journeyKey + '-qa'); } catch {}
+  }
+
+  function collectIndependent(types, path) {
+    if (!collectorEnabled || !collectorQa || !analyticsAllowed() || !entranceOpened || !collectorRoutes.has(path) || !crypto.randomUUID) return false;
+    const previousJourney = readJourney();
+    journey = previousJourney || {id: crypto.randomUUID(), landing: path, acquisition: acquisition(), source: campaignSource,
+      campaign: attributionSlug(sourceParams.get('utm_campaign')), content: attributionSlug(sourceParams.get('utm_content'))};
+    const previousPath = journey.page !== path ? journey.page : journey.previous;
+    journey.previous = previousPath;
+    journey.page = path;
+    journey.last = Date.now();
+    try { sessionStorage.setItem(journeyKey + (collectorQa ? '-qa' : ''), JSON.stringify(journey)); } catch {}
+    const timestamp = new Date().toISOString();
+    const body = types.map((type) => ({
+      event_id: crypto.randomUUID(),
+      event_type: type,
+      event_timestamp: timestamp,
+      page_path: path,
+      campaign_source: journey.source,
+      session_id: journey.id,
+      landing_path: journey.landing,
+      previous_path: previousPath ?? null,
+      acquisition: journey.acquisition,
+      utm_source: ['google', 'snapchat', 'tiktok'].includes(campaignSource) ? campaignSource : null,
+      utm_medium: ['cpc', 'ppc', 'paid_search', 'paid_social', 'social', 'organic', 'referral'].includes(sourceParams.get('utm_medium')) ? sourceParams.get('utm_medium') : null,
+      utm_campaign: journey.campaign,
+      utm_content: journey.content,
+      consent_state: 'allow',
+      test_event_flag: collectorQa,
+    }));
+    void fetch(collectorEndpoint, {
+      method: 'POST', headers: {'Content-Type': 'text/plain;charset=UTF-8'},
+      credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true, body: JSON.stringify(body),
+    }).catch(() => {});
+    return true;
+  }
+
+  function collectIndependentPage() {
+    if (collectorPage === currentPage) return;
+    const types = ['website_page_view'];
+    if (analyticsAllowed() && !readJourney()) types.unshift('landing_page_view');
+    if (collectorProperties.has(currentPage)) types.push('property_page_view', 'property_details_view');
+    if (collectIndependent(types, currentPage)) {
+      collectorPage = currentPage;
+
+    }
+  }
+
+  if (collectorEnabled) {
+    // Flutter mounts native video elements dynamically and may retarget media events.
+    const recordedVideos = new WeakSet();
+    setInterval(() => {
+      if (!analyticsAllowed() || document.hidden || !collectorProperties.has(currentPage)) return;
+      for (const video of document.querySelectorAll('video')) {
+        if (video.paused || video.currentTime <= 0 || recordedVideos.has(video)) continue;
+        if (collectIndependent(['video_play'], currentPage)) recordedVideos.add(video);
+      }
+    }, 150);
+  }
+
   function sendPage() {
     if (!entranceOpened || !currentPage) return;
+    collectIndependentPage();
     if (analyticsAllowed() && lastAnalyticsPage !== currentPage) {
       lastAnalyticsPage = currentPage;
       sendAnalytics('page_view');
@@ -236,6 +347,7 @@
     },
     setAllowed(value) {
       if (value && navigator.globalPrivacyControl) return;
+      if (!value) clearJourney();
       preference = value ? (config.googleAnalyticsId ? analyticsGrant : 'allow') : 'deny';
       let saved = false;
       try {
@@ -265,6 +377,7 @@
     },
     contact(channel) {
       if (!entranceOpened || (channel !== 'phone' && channel !== 'whatsapp')) return;
+      collectIndependent([channel === 'phone' ? 'phone_button_click' : 'whatsapp_button_click'], currentPage);
       const fullMeasurement = allowed();
       if (!fullMeasurement && !googleLimited()) return;
       if (fullMeasurement) initialize();
@@ -293,6 +406,7 @@
     if (event.storageArea !== localStorage ||
         (event.key !== preferenceKey && event.key !== null)) return;
     preference = event.newValue;
+    if (!analyticsAllowed()) clearJourney();
     if (analyticsInitialized && !analyticsAllowed()) {
       location.reload();
     } else if (allowed() && entranceOpened) {
