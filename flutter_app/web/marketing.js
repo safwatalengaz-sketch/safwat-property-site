@@ -245,7 +245,7 @@
   }
 
   function collectIndependent(types, path) {
-    if (!collectorEnabled || !collectorQa || !analyticsAllowed() || !entranceOpened || !collectorRoutes.has(path) || !crypto.randomUUID) return false;
+    if (!collectorEnabled || !analyticsAllowed() || !entranceOpened || !collectorRoutes.has(path) || !crypto.randomUUID) return false;
     const previousJourney = readJourney();
     journey = previousJourney || {id: crypto.randomUUID(), landing: path, acquisition: acquisition(), source: campaignSource,
       campaign: attributionSlug(sourceParams.get('utm_campaign')), content: attributionSlug(sourceParams.get('utm_content'))};
@@ -259,11 +259,12 @@
       event_id: crypto.randomUUID(),
       event_type: type,
       event_timestamp: timestamp,
-      page_path: path,
+      site_id: 'safwat-property-site',
+      page_path: '/safwat-property-site' + path,
       campaign_source: journey.source,
       session_id: journey.id,
-      landing_path: journey.landing,
-      previous_path: previousPath ?? null,
+      landing_path: '/safwat-property-site' + journey.landing,
+      previous_path: previousPath ? '/safwat-property-site' + previousPath : null,
       acquisition: journey.acquisition,
       utm_source: ['google', 'snapchat', 'tiktok'].includes(campaignSource) ? campaignSource : null,
       utm_medium: ['cpc', 'ppc', 'paid_search', 'paid_social', 'social', 'organic', 'referral'].includes(sourceParams.get('utm_medium')) ? sourceParams.get('utm_medium') : null,
