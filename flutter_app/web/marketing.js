@@ -255,7 +255,10 @@
     journey.last = Date.now();
     try { sessionStorage.setItem(journeyKey + (collectorQa ? '-qa' : ''), JSON.stringify(journey)); } catch {}
     const timestamp = new Date().toISOString();
-    const body = types.map((type) => ({
+    // Any first event can start a journey, including video or contact after inactivity.
+    // Generate the landing in the same batch so subsequent events do not omit it.
+    const eventTypes = previousJourney ? types : ['landing_page_view', ...types];
+    const body = eventTypes.map((type) => ({
       event_id: crypto.randomUUID(),
       event_type: type,
       event_timestamp: timestamp,
@@ -283,7 +286,6 @@
   function collectIndependentPage() {
     if (collectorPage === currentPage) return;
     const types = ['website_page_view'];
-    if (analyticsAllowed() && !readJourney()) types.unshift('landing_page_view');
     if (collectorProperties.has(currentPage)) types.push('property_page_view', 'property_details_view');
     if (collectIndependent(types, currentPage)) {
       collectorPage = currentPage;
