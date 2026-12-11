@@ -33,9 +33,12 @@
     if (sessionStorage.getItem(denialKey) === 'deny') preference = 'deny';
   } catch {}
 
-  const allowed = () => hasGrant() && !window.navigator?.globalPrivacyControl;
+  function allowed() {
+    if (!hasGrant() || navigator.globalPrivacyControl || navigator.doNotTrack === '1') return false;
+    try { return localStorage.getItem(preferenceKey) === preference; } catch { return false; }
+  }
   const analyticsAllowed = () => !!config.googleAnalyticsId &&
-    preference === analyticsGrant && allowed() && navigator.doNotTrack !== '1';
+    preference === analyticsGrant && allowed();
   function googleLimited() {
     if (preference !== null || navigator.globalPrivacyControl || navigator.doNotTrack === '1') return false;
     // Redaction covers Google's click ID. Keep other identifiers and arbitrary

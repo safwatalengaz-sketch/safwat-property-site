@@ -4,6 +4,16 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
+test('a stored grant respects Do Not Track for contact events', () => {
+  const { browser, marketing } = site('allow', { doNotTrack: '1' });
+  marketing.page('/properties/mb-246');
+  marketing.contact('phone');
+  marketing.contact('whatsapp');
+  assert.equal(browser.snaptr, undefined);
+  assert.equal(browser.ttq, undefined);
+  assert.equal(browser.dataLayer, undefined);
+});
+
 function site(preference, privacySignals = {}, query = '?gclid=example', referrer = '', dismissal = {}) {
   const values = new Map([['safwat-snap-marketing-v1', preference ?? null], ...Object.entries(dismissal)]);
   const scripts = [];
